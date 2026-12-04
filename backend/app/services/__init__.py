@@ -20,6 +20,11 @@ from app.services.drone_survey import DroneSurveyService
 from app.services.satellite_insar import SatelliteInsarService
 from app.services.public_education import PublicEducationService
 from app.services.duty_schedule import DutyScheduleService
+from app.services.duty_verification import (
+    DutyVerificationService,
+    AlarmAcceptanceService,
+    FieldDispatchService,
+)
 
 SERVICES: dict[str, BaseModuleService] = {
     "hazard_point": HazardPointService(),
@@ -40,6 +45,9 @@ SERVICES: dict[str, BaseModuleService] = {
     "satellite_insar": SatelliteInsarService(),
     "public_education": PublicEducationService(),
     "duty_schedule": DutyScheduleService(),
+    "duty_verification": DutyVerificationService(),
+    "alarm_acceptance": AlarmAcceptanceService(),
+    "field_dispatch": FieldDispatchService(),
 }
 
 

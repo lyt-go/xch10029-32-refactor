@@ -8,6 +8,7 @@ from pathlib import Path
 import sqlite3
 
 from app.seed import SEED_ROWS
+from app.warning_criteria import active_warnings, warning_level_counts
 
 
 class Store:
@@ -39,8 +40,9 @@ class Store:
             try:
                 yield
                 db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
+                    "INSERT INTO modules(name, records) VALUES (?, ?) "
+                    "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                    (module, json.dumps(records, ensure_ascii=False)),
                 )
             finally:
                 self.active.reset(token)
@@ -69,6 +71,34 @@ class Store:
     def find_by_field(self, module, field, value):
         """跨模块查询：按字段值匹配记录"""
         return [row for row in self.rows(module) if str(row.get(field, "")) == str(value)]
+
+    def append_row(self, module: str, row: dict) -> dict:
+        """向 JSON 集合追加一行并持久化。
+
+        若当前正处于某个 ``edit`` 写事务中，则复用该事务连接写入，
+        保证同一用例对多个集合的修改一起提交；否则开独立事务。
+        未显式提供 ``id`` 时按集合内最大 id + 1 赋值。
+        """
+        upsert = (
+            "INSERT INTO modules(name, records) VALUES (?, ?) "
+            "ON CONFLICT(name) DO UPDATE SET records=excluded.records"
+        )
+        active = self.active.get()
+        if active is not None:
+            db = active[0]
+            rows = self.read(db, module)
+            if row.get("id") is None:
+                row["id"] = max((int(r.get("id", 0)) for r in rows), default=0) + 1
+            rows.append(row)
+            db.execute(upsert, (module, json.dumps(rows, ensure_ascii=False)))
+            return row
+        with closing(self.connect()) as db, db:
+            rows = self.read(db, module)
+            if row.get("id") is None:
+                row["id"] = max((int(r.get("id", 0)) for r in rows), default=0) + 1
+            rows.append(row)
+            db.execute(upsert, (module, json.dumps(rows, ensure_ascii=False)))
+        return row
 
     def cross_module_chain(self, hazard_point_id: str) -> dict:
         """围绕一个隐患点，聚合所有相关模块的数据链路。
@@ -177,13 +207,10 @@ class Store:
             level = h.get("风险等级", "未知")
             risk_distribution[level] = risk_distribution.get(level, 0) + 1
 
-        # 活跃预警
+        # 活跃预警（统一口径见 app.warning_criteria，与点位汇总共用）
         all_warnings = self.rows("early_warning")
-        active_warnings = [w for w in all_warnings if w.get("status") in ("已发布", "已研判")]
-        warning_levels = {}
-        for w in active_warnings:
-            level = w.get("预警等级", "未知")
-            warning_levels[level] = warning_levels.get(level, 0) + 1
+        active_warning_rows = active_warnings(all_warnings)
+        warning_levels = warning_level_counts(all_warnings)
 
         # 异常设备
         all_devices = self.rows("monitor_device")
@@ -213,7 +240,7 @@ class Store:
             "risk_distribution": risk_distribution,
             "high_risk_count": len(high_risk),
             "active_monitor_count": len(active),
-            "active_warnings": len(active_warnings),
+            "active_warnings": len(active_warning_rows),
             "warning_levels": warning_levels,
             "abnormal_devices": len(abnormal_devices),
             "critical_displacement": len(critical_displacement),
@@ -222,7 +249,7 @@ class Store:
             "urgent_inspects": len(urgent_inspects),
             "active_abnormal_duty": len(active_duty),
             "high_risk_details": high_risk,
-            "active_warning_details": active_warnings,
+            "active_warning_details": active_warning_rows,
             "critical_displacement_details": critical_displacement,
             "urgent_inspect_details": urgent_inspects,
         }

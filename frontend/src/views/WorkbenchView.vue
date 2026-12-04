@@ -15,6 +15,15 @@
       </div>
     </header>
 
+    <RouterLink
+      v-if="meta.key === 'duty_schedule'"
+      to="/duty-verification"
+      class="duty-verify-entry"
+      data-testid="open-duty-verification"
+    >
+      接警交班核验台：按接警交班核验记录确认本班实际领用警次、受理号保留、现场队占用与跨班次历史 →
+    </RouterLink>
+
     <div class="stat-row">
       <article v-for="item in stats" :key="item.label" class="stat-card">
         <span class="stat-label">{{ item.label }}</span>
@@ -192,3 +201,22 @@ async function reload() {
 
 onMounted(reload)
 </script>
+
+<style scoped>
+.duty-verify-entry {
+  display: block;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--brand);
+  font-size: 13px;
+  text-decoration: none;
+  line-height: 1.6;
+}
+.duty-verify-entry:hover {
+  border-color: var(--brand);
+  background: #f8fafc;
+}
+</style>

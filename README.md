@@ -75,3 +75,47 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 活跃预警统一口径
+
+风险仪表板（`GET /api/dashboard/risk`）与隐患点点位汇总（`GET /api/dashboard/hazard-points`）
+原先各自内联了一份「活跃预警 = 状态为 `已研判`/`已发布`」的判断，现已收敛到
+`backend/app/warning_criteria.py` 唯一实现：
+
+- `is_active_warning` / `active_warnings` / `count_active_warnings` /
+  `warning_level_counts` / `active_warning_level` 供两个聚合入口与值班核验域共用；
+- 筛选保持仓库原始顺序、不按隐患点去重，因此同一隐患点的两个警次都会保留；
+- 重构后两个接口在示例数据上的统计值、列表与字段与重构前完全一致。
+
+## 接警交班核验与现场队派班
+
+值班安排通过「接警交班核验记录」（模块 key `duty_verification`，班次号 `SH-xxx`）
+确认每个班次实际领用的警次（`EW-xxx`），配套集合 `alarm_acceptance`（受理号 `SL-xxxx`）
+与 `field_dispatch`（派班单号 `PB-xxxx`）。专用接口前缀 `/api/duty-verification`
+（另有 `/api/duty/*`、`/api/alarm-acceptance/*`、`/api/field-dispatch/*` 别名）：
+
+| 用例 | 接口 | 关键规则 |
+| --- | --- | --- |
+| 建立/打开班次核验单 | `POST /api/duty-verification/shifts` | 按 SH 编号幂等打开 |
+| 接警受理 | `POST /api/duty-verification/accept` | 发放受理号；首次选择冻结为原始选择；已解除警次拒绝记为新领 |
+| 中断派班页面 | `POST /api/duty-verification/interrupt` | 留存当前选择草稿，可恢复 |
+| 申请现场队 | `POST /api/duty-verification/dispatch` | 本班唯一现场队同时只允许一条占用；冲突返回负责人与可继续时间 |
+| 恢复原受理 | `POST /api/duty-verification/resume` | 凭原受理号重开同一选择；已解除警不自动新派 |
+| 交班核验签成 | `POST /api/duty-verification/handover` | 写入不可改写的签交快照，冻结当时真正领用的警次 |
+| 警次跨班次历史 | `GET /api/duty-verification/warnings/{ew}/acceptances` | 同一警次在不同 SH 班次的受理与签交冻结记录 |
+| 班次核验档案 | `GET /api/duty-verification/shifts/{sh}` | 同一选择的当前状态、解除先后、现场队占用、已办成旧结果、时间线 |
+| 现场队占用 | `GET /api/duty-verification/field-team/occupancy` | 负责人、占用时间、可继续时间 |
+
+前端入口：侧边栏「接警交班核验」（`/duty-verification`，`frontend/src/views/DutyVerifyView.vue`），
+值班安排工作台顶部也有跳转入口。
+
+完整场景（SH-718 有效历史 → SH-719 受理 EW-192 → 解除前中断 → EW-192 解除 →
+乙用 EW-193 占用现场队 → 恢复原受理 → 核验实际派班/受理状态/SH-718 历史）可用标准库脚本
+一键端到端核验（先启动后端，再执行）：
+
+```bash
+python3 scripts/verify_duty_scenario.py http://127.0.0.1:8000
+```
+
+脚本共 46 项断言，全部通过时退出码为 0，并把报告写到 `/tmp/scenario-report.json`。
+

@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
 from app.services import service_for
 from app.store import store
+from app.warning_criteria import active_warning_level, count_active_warnings
 
 router = APIRouter(prefix="/api", tags=["业务资源"])
 
@@ -64,10 +65,10 @@ def hazard_points_summary() -> dict[str, Any]:
         device_count = sum(1 for d in all_devices if d.get("关联隐患点") == hp_id)
         disp_count = sum(1 for d in all_displacement if d.get("关联隐患点") == hp_id)
         warning_count = sum(1 for w in all_warnings if w.get("隐患点") == hp_id)
-        active_warnings = [
-            w for w in all_warnings
-            if w.get("隐患点") == hp_id and w.get("status") in ("已发布", "已研判")
-        ]
+        # 活跃预警口径与 /api/dashboard/risk 共用 app.warning_criteria，
+        # 同一隐患点的多个警次逐条保留，不按点位去重。
+        point_warnings = [w for w in all_warnings if w.get("隐患点") == hp_id]
+        active_count = count_active_warnings(point_warnings)
         relocate = next(
             (r for r in all_relocate
              if r.get("隐患点") == hp_id and r.get("status") in ("搬迁中", "待搬迁")),
@@ -83,9 +84,9 @@ def hazard_points_summary() -> dict[str, Any]:
             "关联设备数": device_count,
             "位移数据数": disp_count,
             "预警总次数": warning_count,
-            "活跃预警数": len(active_warnings),
+            "活跃预警数": active_count,
             "当前搬迁状态": relocate.get("status") if relocate else "无",
-            "最高预警等级": active_warnings[0].get("预警等级") if active_warnings else "无",
+            "最高预警等级": active_warning_level(point_warnings),
         })
     return {"total": len(summary), "items": summary}
 
@@ -292,4 +293,5 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
     entry, message = service.run_action(entry_id, payload.action.strip())
-    return ActionResult(ok is not None, message=message, entry=entry)
+    # 服务层失败时返回 (None, 原因)；成功时返回更新后的记录。
+    return ActionResult(ok=entry is not None, message=message, entry=entry)
